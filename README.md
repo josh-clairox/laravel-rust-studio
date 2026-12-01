@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="https://raw.githubusercontent.com/n7olkachev/laravel-rust-studio/main/art/logo.svg" width="72" height="72" alt="">
+  <img src="https://raw.githubusercontent.com/n7olkachev/laravel-rust-studio/main/art/logo.svg" width="72" alt="">
 </p>
 
 <h1 align="center">Laravel Rust Studio</h1>
