@@ -1,0 +1,91 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  # Laravel for Rust is in beta, and Studio reads what it emits. Each night the tests run against
+  # its newest release, to learn early when one changes something Studio relies on...
+  schedule:
+    - cron: "0 6 * * *"
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  rust:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+      - uses: Swatinem/rust-cache@v2
+      - if: github.event_name == 'schedule'
+        run: cargo update
+      - run: cargo fmt --all -- --check
+      - run: cargo clippy --workspace --all-targets -- -D warnings
+      # Studio without its `database` feature, as an application with no database builds it...
+      - run: cargo clippy -p laravel-rust-studio --no-default-features -- -D warnings
+      - run: cargo test --workspace
+
+  # The same tests against the other databases an application may keep its workflow runs and its
+  # queued jobs in...
+  databases:
+    name: ${{ matrix.name }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: PostgreSQL
+            image: postgres:19
+            port: 5432
+            feature: database-postgres
+            url: postgres://postgres:secret@127.0.0.1:5432/studio_test
+            health: --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 5s --health-retries 20
+          - name: MySQL
+            image: mysql:8.4
+            port: 3306
+            feature: database-mysql
+            url: mysql://root:secret@127.0.0.1:3306/studio_test
+            health: --health-cmd "mysqladmin ping -h 127.0.0.1 -psecret" --health-interval 5s --health-timeout 5s --health-retries 20
+    services:
+      database:
+        image: ${{ matrix.image }}
+        env:
+          POSTGRES_PASSWORD: secret
+          POSTGRES_DB: studio_test
+          MYSQL_ROOT_PASSWORD: secret
+          MYSQL_DATABASE: studio_test
+        ports:
+          - ${{ matrix.port }}:${{ matrix.port }}
+        options: ${{ matrix.health }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.feature }}
+      - run: cargo test -p laravel-rust-studio --features ${{ matrix.feature }} --test studio
+        env:
+          STUDIO_TEST_DATABASE_URL: ${{ matrix.url }}
+
+  interface:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: ui
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+          cache: npm
+          cache-dependency-path: ui/package-lock.json
+      - run: npm ci
+      - run: npm run build
+      # The crate embeds `dist/`, so the built interface is committed and must match its source...
+      - run: git diff --exit-code -- ../dist

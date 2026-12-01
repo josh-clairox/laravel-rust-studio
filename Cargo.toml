@@ -1,0 +1,59 @@
+[package]
+name = "laravel-rust-studio"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.99"
+license = "MIT"
+description = "See what a running Laravel for Rust application did: requests with their queries, errors with their source lines, mail, queued jobs, and durable workflows. For you in the browser, and for coding agents over MCP."
+repository = "https://github.com/n7olkachev/laravel-rust-studio"
+keywords = ["laravel", "laravel-rust", "workflows", "tracing", "mcp"]
+categories = ["development-tools::debugging", "web-programming"]
+# `dist/` holds the built interface, which the crate embeds.
+include = ["/src/**", "/dist/**", "/resources/**", "/Cargo.toml", "/README.md", "/LICENSE"]
+
+[features]
+default = ["database"]
+## Reads the application's workflow, queue, and failed-job tables, and listens to its queries for
+## their bindings and the source lines that built them. An application without a database turns
+## this off with `default-features = false`.
+database = ["laravel-rust/database"]
+## Builds Studio on its own, outside an application. An application chooses its own driver.
+database-sqlite = ["database", "laravel-rust/database-sqlite"]
+## For running Studio's tests against PostgreSQL or MySQL, with `STUDIO_TEST_DATABASE_URL`.
+database-postgres = ["database", "laravel-rust/database-postgres"]
+database-mysql = ["database", "laravel-rust/database-mysql"]
+
+[package.metadata.docs.rs]
+features = ["database-sqlite"]
+
+[dependencies]
+laravel-rust = { version = "0.1.3", default-features = false }
+futures-util = { version = "0.3", default-features = false, features = ["std"] }
+http = "1"
+jiff = { version = "1", features = ["serde"] }
+regex = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["fs", "macros", "rt", "sync", "time"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", default-features = false, features = ["registry", "std"] }
+uuid = { version = "1", features = ["v4", "v7"] }
+
+[dev-dependencies]
+laravel-rust = { version = "0.1.3", default-features = false, features = ["database-sqlite", "minijinja"] }
+tempfile = "3"
+thiserror = "2"
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "time"] }
+
+[workspace]
+members = ["demo"]
+# Studio's `database` feature needs a database driver, which the demo brings. Building the two
+# together is what lets a plain `cargo check` or `cargo test` work here.
+default-members = [".", "demo"]
+
+# Line tables keep panic and backtrace locations while making builds faster and smaller.
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false

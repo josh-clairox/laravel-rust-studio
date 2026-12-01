@@ -1,0 +1,163 @@
+@import 'tailwindcss';
+
+@theme inline {
+    --color-bg: var(--bg);
+    --color-panel: var(--panel);
+    --color-raised: var(--raised);
+    --color-hover: var(--hover);
+    --color-line: var(--line);
+    --color-fg: var(--fg);
+    --color-muted: var(--muted);
+    --color-faint: var(--faint);
+    --color-accent: var(--accent);
+    --color-ok: var(--ok);
+    --color-warn: var(--warn);
+    --color-bad: var(--bad);
+    --color-info: var(--info);
+    --color-violet: var(--violet);
+    --color-teal: var(--teal);
+    --color-pink: var(--pink);
+
+    --font-sans: ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', sans-serif;
+    --font-mono: ui-monospace, 'SF Mono', SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+}
+
+:root {
+    color-scheme: dark;
+    --bg: #09090b;
+    --panel: #101013;
+    --raised: #17171b;
+    --hover: #1c1c21;
+    --line: #25252b;
+    --fg: #ededf0;
+    --muted: #a0a0ab;
+    --faint: #6a6a75;
+    --accent: #ff5a3d;
+    --ok: #3ecf8e;
+    --warn: #f5b83d;
+    --bad: #ff6369;
+    --info: #5b9dff;
+    --violet: #a78bfa;
+    --teal: #2dd4bf;
+    --pink: #f472b6;
+}
+
+:root[data-theme='light'] {
+    color-scheme: light;
+    --bg: #f7f7f8;
+    --panel: #ffffff;
+    --raised: #f1f1f3;
+    --hover: #ececef;
+    --line: #e3e3e8;
+    --fg: #17171a;
+    --muted: #5c5c66;
+    --faint: #9a9aa5;
+    --accent: #f53003;
+    --ok: #0a8f5b;
+    --warn: #b06d00;
+    --bad: #d92d3a;
+    --info: #1f6feb;
+    --violet: #7c3aed;
+    --teal: #0d9488;
+    --pink: #db2777;
+}
+
+html,
+body,
+#root {
+    height: 100%;
+}
+
+body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--fg);
+    font-family: var(--font-sans);
+    font-size: 13px;
+    line-height: 1.5;
+    -webkit-font-smoothing: antialiased;
+    font-feature-settings: 'cv11', 'ss01';
+}
+
+::selection {
+    background: color-mix(in oklab, var(--accent) 35%, transparent);
+}
+
+* {
+    scrollbar-width: thin;
+    scrollbar-color: var(--line) transparent;
+}
+
+button,
+a,
+input,
+textarea,
+select {
+    outline: none;
+}
+
+:focus-visible {
+    outline: 2px solid color-mix(in oklab, var(--accent) 70%, transparent);
+    outline-offset: 1px;
+    border-radius: 6px;
+}
+
+code,
+pre,
+.mono {
+    font-family: var(--font-mono);
+    font-size: 12px;
+    font-variant-ligatures: none;
+}
+
+/* A row that arrives while the page is open flashes, which is how a live list shows that it's live. */
+@keyframes arrive {
+    from {
+        background-color: color-mix(in oklab, var(--accent) 16%, transparent);
+    }
+}
+
+.arrive {
+    animation: arrive 1.8s ease-out;
+}
+
+@keyframes pulse-dot {
+    0%,
+    100% {
+        opacity: 1;
+    }
+    50% {
+        opacity: 0.35;
+    }
+}
+
+.pulse {
+    animation: pulse-dot 1.6s ease-in-out infinite;
+}
+
+@keyframes spin {
+    to {
+        transform: rotate(360deg);
+    }
+}
+
+.spin {
+    animation: spin 0.8s linear infinite;
+}
+
+.sql-keyword {
+    color: var(--violet);
+}
+
+.sql-string {
+    color: var(--ok);
+}
+
+.sql-number,
+.sql-placeholder {
+    color: var(--warn);
+}
+
+.sql-name {
+    color: var(--info);
+}
