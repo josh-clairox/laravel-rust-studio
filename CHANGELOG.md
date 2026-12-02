@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- `GET /studio/api/agent/wait` answered `500` when its `timeout` or `lookback` was `NaN`, and now takes that as not given.
+
 ## 0.1.0 (2026-12-02)
 
 The first release.

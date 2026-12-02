@@ -219,6 +219,12 @@ async fn waiting_returns_what_already_happened_or_gives_up(app: Application) {
         .await
         .assert_ok()
         .assert_json_path("matched", false);
+
+    // `NaN` parses as a number of seconds, and counts as none given...
+    app.get("/studio/api/agent/wait?for=mail&contains=taylor@example.com&timeout=nan&lookback=nan")
+        .await
+        .assert_ok()
+        .assert_json_path("matched", true);
 }
 
 #[laravel::test(app = create)]

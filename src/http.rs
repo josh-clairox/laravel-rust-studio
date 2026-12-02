@@ -689,17 +689,14 @@ pub async fn agent_last_mail(
 /// `GET /studio/api/agent/wait`: answers when a matching record is captured, or with
 /// `{"matched": false}` when the time runs out.
 pub async fn agent_wait(store: Inject<StudioStore>, Query(query): QueryString) -> Json<Value> {
-    let seconds = |name: &str, default: f64, max: f64| {
-        let seconds = text(&query, name)
-            .and_then(|value| value.parse::<f64>().ok())
-            .unwrap_or(default);
-        Duration::from_secs_f64(seconds.clamp(0.0, max))
+    let lasting = |name: &str, default: f64, max: f64| {
+        Duration::from_secs_f64(seconds(&query, name).unwrap_or(default).clamp(0.0, max))
     };
     let wait = WaitFor {
         kind: text(&query, "for").unwrap_or_default().to_owned(),
         contains: text(&query, "contains").map(str::to_owned),
-        timeout: seconds("timeout", 15.0, 120.0),
-        lookback: seconds("lookback", 10.0, 3600.0),
+        timeout: lasting("timeout", 15.0, 120.0),
+        lookback: lasting("lookback", 10.0, 3600.0),
     };
 
     match agent::wait_for_event(&store, wait).await {
@@ -725,6 +722,15 @@ fn wants_markdown(query: &HashMap<String, String>, request: &Request) -> bool {
 
 fn text<'a>(query: &'a HashMap<String, String>, name: &str) -> Option<&'a str> {
     query.get(name).map(String::as_str).filter(|value| !value.is_empty())
+}
+
+/// A number of seconds in the query string. `NaN` parses as a number, and no duration can hold
+/// it, so it counts as not given.
+fn seconds(query: &HashMap<String, String>, name: &str) -> Option<f64> {
+    text(query, name)?
+        .parse::<f64>()
+        .ok()
+        .filter(|seconds| !seconds.is_nan())
 }
 
 fn flag(query: &HashMap<String, String>, name: &str) -> bool {
