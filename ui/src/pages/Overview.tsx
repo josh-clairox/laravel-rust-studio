@@ -2,7 +2,7 @@ import { boot } from '../api';
 import { ago, count, duration, shortType, useNow } from '../format';
 import { Page } from '../Page';
 import { Link, navigate } from '../router';
-import type { Issue, LatencyPoint, Overview } from '../types';
+import type { Diagnostics, Issue, LatencyPoint, Overview } from '../types';
 import { Badge, Card, CardHeader, Dot, Empty, Icon, Location, Prose, cx, type IconName, type Tone } from '../ui';
 import { TraceTable } from './Traces';
 
@@ -20,6 +20,8 @@ export function OverviewPage({ overview }: { overview: Overview | undefined }) {
         critical: { tone: 'bad', label: 'Failing' },
     };
     const state = health[diagnostics.status] ?? { tone: 'neutral' as Tone, label: diagnostics.status };
+    // With problems that only an earlier run showed set apart, the status is of what this run has shown.
+    const since = diagnostics.before_restart?.length ? 'since the server restarted' : null;
 
     return (
         <Page
@@ -33,9 +35,9 @@ export function OverviewPage({ overview }: { overview: Overview | undefined }) {
                 </span>
             }
             subtitle={
-                diagnostics.issue_count === 0
-                    ? 'Studio found nothing wrong in what it captured.'
-                    : `${diagnostics.critical_count} critical and ${diagnostics.warning_count} warnings in what Studio captured.`
+                diagnostics.issue_count > 0
+                    ? `${diagnostics.critical_count} critical and ${diagnostics.warning_count} warnings ${since ?? 'in what Studio captured'}.`
+                    : `Studio found nothing wrong ${since ?? 'in what it captured'}.`
             }
         >
             <div className="grid grid-cols-2 gap-3 lg:grid-cols-3 2xl:grid-cols-6">
@@ -118,28 +120,69 @@ export function OverviewPage({ overview }: { overview: Overview | undefined }) {
                     </Card>
                 </div>
 
-                <Card className="self-start">
-                    <CardHeader
-                        title="Problems"
-                        hint={diagnostics.issue_count > 0 ? 'Each names the line behind it and a way to fix it' : undefined}
-                    >
-                        {diagnostics.issue_count > 0 && <Badge tone={state.tone}>{diagnostics.issue_count}</Badge>}
-                    </CardHeader>
-                    {diagnostics.issues.length === 0 ? (
-                        <Empty title="No problems found" icon="check">
-                            Studio watches for errors, N+1 and slow queries, slow requests, failed outgoing requests, failed and overdue
-                            workflow runs, and failed jobs.
-                        </Empty>
-                    ) : (
-                        <div className="divide-y divide-line">
-                            {diagnostics.issues.map((issue, index) => (
-                                <IssueRow key={index} issue={issue} />
-                            ))}
-                        </div>
-                    )}
-                </Card>
+                <Problems diagnostics={diagnostics} tone={state.tone} />
             </div>
         </Page>
+    );
+}
+
+/**
+ * The problems the code that runs now has shown, and under them the ones last seen before the server
+ * restarted. A change to the code restarts it, so those may be fixed, and nothing says so until their
+ * requests are sent again.
+ */
+function Problems({ diagnostics, tone }: { diagnostics: Diagnostics; tone: Tone }) {
+    const now = useNow();
+    const earlier = diagnostics.before_restart ?? [];
+    // How much finding nothing says depends on what has run since the restart.
+    const since = diagnostics.traces_since_start ?? 0;
+    const none =
+        since > 0
+            ? `None in the ${count(since)} ${since === 1 ? 'request or job' : 'requests and jobs'} captured since the server restarted.`
+            : 'No request or job has been captured since the server restarted.';
+
+    return (
+        <Card className="self-start">
+            <CardHeader
+                title="Problems"
+                hint={diagnostics.issue_count > 0 ? 'Each names the line behind it and a way to fix it' : undefined}
+            >
+                {diagnostics.issue_count > 0 && <Badge tone={tone}>{diagnostics.issue_count}</Badge>}
+            </CardHeader>
+            {diagnostics.issues.length > 0 ? (
+                <div className="divide-y divide-line">
+                    {diagnostics.issues.map((issue, index) => (
+                        <IssueRow key={index} issue={issue} now={now} />
+                    ))}
+                </div>
+            ) : earlier.length === 0 ? (
+                <Empty title="No problems found" icon="check">
+                    Studio watches for errors, N+1 and slow queries, slow requests, failed outgoing requests, failed and overdue workflow
+                    runs, and failed jobs.
+                </Empty>
+            ) : (
+                <div className="flex items-start gap-2 px-4 py-3 text-xs leading-5 text-muted">
+                    {since > 0 ? (
+                        <Icon name="check" size={13} className="mt-1 shrink-0 text-ok" />
+                    ) : (
+                        <Icon name="clock" size={13} className="mt-1 shrink-0 text-faint" />
+                    )}
+                    {none}
+                </div>
+            )}
+            {earlier.length > 0 && (
+                <>
+                    <div className="border-y border-line bg-bg/60 px-4 py-2 text-xs text-faint">
+                        Before the server restarted {ago(diagnostics.started_at_ms, now)}, and not seen since
+                    </div>
+                    <div className="divide-y divide-line">
+                        {earlier.map((issue, index) => (
+                            <IssueRow key={index} issue={issue} now={now} earlier />
+                        ))}
+                    </div>
+                </>
+            )}
+        </Card>
     );
 }
 
@@ -231,7 +274,7 @@ const CATEGORIES: Record<string, string> = {
     queue_unreachable: 'Queue',
 };
 
-function IssueRow({ issue }: { issue: Issue }) {
+function IssueRow({ issue, now, earlier }: { issue: Issue; now: number; earlier?: boolean }) {
     const tone: Tone = issue.severity === 'critical' ? 'bad' : issue.severity === 'warning' ? 'warn' : 'info';
     const target =
         issue.category === 'exception' && issue.resource_id
@@ -250,13 +293,16 @@ function IssueRow({ issue }: { issue: Issue }) {
             onClick={target ? () => navigate(target) : undefined}
             className={cx('px-4 py-3', target && 'cursor-pointer hover:bg-hover')}
         >
-            <div className="flex items-start gap-2">
+            <div className={cx('flex items-start gap-2', earlier && 'opacity-60')}>
                 <span className="mt-[7px]">
                     <Dot tone={tone} />
                 </span>
                 <div className="min-w-0 flex-1">
                     <div className="flex items-center gap-2">
                         <Badge tone={tone}>{CATEGORIES[issue.category] ?? issue.category}</Badge>
+                        {issue.last_seen_ms !== undefined && (
+                            <span className="ml-auto shrink-0 text-[11px] text-faint tabular-nums">{ago(issue.last_seen_ms, now)}</span>
+                        )}
                     </div>
                     <div className="mt-1 text-[13px] leading-5 font-medium break-words">{title}</div>
                     {issue.detail !== issue.title && !issue.title.endsWith(issue.detail) && (

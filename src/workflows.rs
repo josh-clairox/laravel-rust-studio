@@ -13,7 +13,7 @@ use laravel::config::workflow::StoreConfig;
 use laravel::workflow::{self, Resumed, RunId, RunInfo};
 use serde_json::{Value, json};
 
-use crate::store::{StudioStore, round_ms};
+use crate::store::{StudioStore, round_ms, timestamp_ms};
 use crate::types::{
     ActionResult, DiagnosticIssue, WorkflowRunDetail, WorkflowRunSummary, WorkflowStepDetail, WorkflowWaitDetail,
     WorkflowsListResponse,
@@ -243,6 +243,7 @@ pub fn diagnose_workflows(runs: &[WorkflowRunSummary], mount: &str) -> Vec<Diagn
                     "GET {mount}/api/workflows/{id}, then POST {mount}/api/workflows/{id}/retry",
                     id = run.id
                 )),
+                last_seen_ms: run.finished_at.as_deref().and_then(timestamp_ms),
             });
         } else if matches!(run.status.as_str(), "pending" | "waiting")
             && let Some(wake_at) = &run.wake_at
@@ -262,6 +263,7 @@ pub fn diagnose_workflows(runs: &[WorkflowRunSummary], mount: &str) -> Vec<Diagn
                 resource_id: Some(run.id.clone()),
                 hint: "Check that a queue worker is running (`laravel queue:work`). If one is, the run's wake-up was lost, and recovering queues it again.".to_owned(),
                 next: Some(format!("POST {mount}/api/workflows/recover")),
+                last_seen_ms: None,
             });
         }
         if issues.len() >= 6 {

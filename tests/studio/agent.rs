@@ -39,7 +39,8 @@ async fn a_quiet_application_is_healthy(app: Application) {
         .await
         .assert_ok()
         .assert_json_path("status", "healthy")
-        .assert_json_path("issue_count", 0);
+        .assert_json_path("issue_count", 0)
+        .assert_json_count_at("before_restart", 0);
 
     app.get("/studio/api/agent/diagnose?format=markdown")
         .await
@@ -72,8 +73,9 @@ async fn the_reports_say_what_went_wrong_and_where(app: Application) {
         diagnosis.contains("**CRITICAL** [exception] at `tests/studio/app.rs:"),
         "{diagnosis}"
     );
+    // Each problem says when it was last seen...
     assert!(
-        diagnosis.contains("ReportFailed: the report couldn't be built"),
+        diagnosis.contains("ReportFailed: the report couldn't be built — "),
         "{diagnosis}"
     );
     assert!(diagnosis.contains("Raised during GET /boom."), "{diagnosis}");
@@ -81,6 +83,8 @@ async fn the_reports_say_what_went_wrong_and_where(app: Application) {
         diagnosis.contains("**WARNING** [n_plus_one] at `tests/studio/app.rs:"),
         "{diagnosis}"
     );
+    // Nothing of an earlier run is in it, so nothing is set apart...
+    assert!(!diagnosis.contains("restarted"), "{diagnosis}");
 
     let summary = app
         .get("/studio/api/agent/summary?format=markdown")

@@ -54,7 +54,7 @@ pub fn render_llms_txt(studio_url: &str, app_name: &str, mcp_enabled: bool) -> S
             ),
             (
                 "GET {s}/api/agent/diagnose",
-                "Only the problems: errors and panics with their source line, N+1 and slow queries with the line that built them, slow requests, failed outgoing requests, failed and overdue workflow runs, failed jobs.",
+                "Only the problems: errors and panics with their source line, N+1 and slow queries with the line that built them, slow requests, failed outgoing requests, failed and overdue workflow runs, failed jobs. Each says when it was last seen, and the ones from before the server last restarted are listed apart. `?since=60` keeps the problems seen in the last 60 seconds.",
             ),
             (
                 "GET {s}/api/agent/last-request",

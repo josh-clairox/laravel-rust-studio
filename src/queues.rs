@@ -13,7 +13,7 @@ use laravel::cache;
 use laravel::queue::{self, BatchId};
 use serde_json::json;
 
-use crate::store::{StudioStore, counted};
+use crate::store::{StudioStore, counted, timestamp_ms};
 use crate::types::{
     ActionResult, BatchRecord, DiagnosticIssue, FailedJobRecord, PendingJobRecord, QueueDepth, QueuesOverviewResponse,
 };
@@ -279,6 +279,7 @@ pub fn diagnose_queues(overview: &QueuesOverviewResponse, mount: &str) -> Vec<Di
             next: Some(format!(
                 "POST {mount}/api/queues/continue with the body {{\"all\": true}}"
             )),
+            last_seen_ms: None,
         });
     }
     for queue in overview
@@ -302,6 +303,7 @@ pub fn diagnose_queues(overview: &QueuesOverviewResponse, mount: &str) -> Vec<Di
                 "POST {mount}/api/queues/continue with the body {{\"connection\": \"{}\", \"queue\": \"{}\"}}",
                 queue.connection, queue.queue
             )),
+            last_seen_ms: None,
         });
     }
 
@@ -319,6 +321,7 @@ pub fn diagnose_queues(overview: &QueuesOverviewResponse, mount: &str) -> Vec<Di
                 queue.connection
             ),
             next: None,
+            last_seen_ms: None,
         });
     }
 
@@ -339,6 +342,7 @@ pub fn diagnose_queues(overview: &QueuesOverviewResponse, mount: &str) -> Vec<Di
             resource_id: Some(job.job_id.clone()),
             hint: "Fix what made the job fail, then retry it. A retry runs the same job with the same data.".to_owned(),
             next: Some(format!("POST {mount}/api/queues/failed/{}/retry", job.job_id)),
+            last_seen_ms: timestamp_ms(&job.failed_at),
         });
     }
 

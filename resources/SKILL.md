@@ -25,6 +25,8 @@ Studio answers only while the application is running (`laravel dev`, or `cargo r
 
    `?path=/posts` picks the latest request to a path. Every response also carries an `X-Request-Id` header, and `{{studio}}/api/traces/<that id>` is that exact request.
 
+   Ask what's wrong again, and the problems from before the restart are listed apart, under `Before the server restarted`. The code that runs now hasn't shown them, so they don't count toward the status. A restart moves a problem there whether or not you fixed it, which is why you send the request first.
+
 3. When the request sets off work that finishes later, such as a queued job, a workflow, or an email, wait for it instead of sleeping:
 
    ```sh
@@ -36,7 +38,7 @@ Studio answers only while the application is running (`laravel dev`, or `cargo r
 | You want | Call |
 | --- | --- |
 | The whole picture | `GET {{studio}}/api/agent/summary?format=markdown` |
-| Only the problems | `GET {{studio}}/api/agent/diagnose?format=markdown` |
+| Only the problems | `GET {{studio}}/api/agent/diagnose?format=markdown` (`&since=60` keeps those seen in the last 60 seconds, for a change that didn't restart the server) |
 | What the last request did | `GET {{studio}}/api/agent/last-request?format=markdown` |
 | The last error, with its causes and source line | `GET {{studio}}/api/agent/last-error?format=markdown` |
 | The last email or text message, with its links and codes | `GET {{studio}}/api/agent/last-mail?format=markdown` (`&to=` picks a recipient) |

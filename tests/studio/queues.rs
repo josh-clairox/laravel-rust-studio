@@ -99,7 +99,9 @@ async fn a_queue_that_cant_be_read_says_why() {
     app.get("/studio/api/agent/diagnose")
         .await
         .assert_json_path("issues.0.category", "queue_unreachable")
-        .assert_json_path("issues.0.title", "Queue `redis:default` can't be read");
+        .assert_json_path("issues.0.title", "Queue `redis:default` can't be read")
+        // It holds now, whenever it began...
+        .assert_json_missing_path("issues.0.last_seen_ms");
 }
 
 #[laravel::test(app = create_with_queue)]
@@ -124,7 +126,9 @@ async fn a_failed_job_is_listed_retried_and_deleted(app: Application) -> laravel
         .assert_json_path("issues.0.detail", "the mail server refused the connection")
         .assert_json_path_where("issues.0.location", |location: String| {
             location.starts_with("tests/studio/app.rs:")
-        });
+        })
+        // It says when the job failed...
+        .assert_json_path_where("issues.0.last_seen_ms", |failed: i64| failed > 0);
     app.get("/studio/api/queues/failed?search=mail+server")
         .await
         .assert_json_count_at("failed_jobs", 1);

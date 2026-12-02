@@ -614,7 +614,10 @@ pub async fn agent_summary(store: Inject<StudioStore>, Query(query): QueryString
 
 /// `GET /studio/api/agent/diagnose`
 pub async fn agent_diagnose(store: Inject<StudioStore>, Query(query): QueryString, request: Request) -> Response {
-    let diagnostics = agent::snapshot(&store).await.diagnostics;
+    // `?since=60` keeps the problems seen in the last minute. A number no duration can hold, such
+    // as a negative one, counts as not given...
+    let within = seconds(&query, "since").and_then(|seconds| Duration::try_from_secs_f64(seconds).ok());
+    let diagnostics = agent::diagnose(&store, within).await;
     if wants_markdown(&query, &request) {
         return markdown(markdown::render_diagnostics_markdown(&diagnostics));
     }

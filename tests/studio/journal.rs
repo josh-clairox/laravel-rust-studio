@@ -151,6 +151,12 @@ fn a_restarted_process_finds_what_the_last_run_left() {
         events.try_recv().is_err(),
         "history loads quietly, without flooding the live stream"
     );
+
+    // The error the last run reported is a problem this run hasn't shown...
+    let report = after.report(after.diagnose_telemetry(), Vec::new());
+    assert_eq!((report.status.as_str(), report.issue_count), ("healthy", 0));
+    assert_eq!(report.before_restart.len(), 1);
+    assert_eq!(report.before_restart[0].last_seen_ms, Some(1_001));
 }
 
 #[test]

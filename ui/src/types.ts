@@ -203,15 +203,27 @@ export interface Issue {
     resource_id?: string;
     hint: string;
     next?: string;
+    /** When the problem last showed. A condition that holds now, such as a paused queue, has none. */
+    last_seen_ms?: number;
 }
 
 export interface Diagnostics {
+    /** As the problems in `issues` make it. */
     status: 'healthy' | 'degraded' | 'critical';
     generated_at_ms: number;
     issue_count: number;
     critical_count: number;
     warning_count: number;
     issues: Issue[];
+    /**
+     * The problems last seen before the server last started, which the status and the counts leave out.
+     * A debug build serves the interface from disk, where it may be newer than the binary that answers it,
+     * and a binary from before these fields sends none of the three.
+     */
+    before_restart?: Issue[];
+    started_at_ms?: number;
+    /** How many requests, queued jobs, and workflow advances were captured since the server started. */
+    traces_since_start?: number;
 }
 
 export interface LatencyPoint {

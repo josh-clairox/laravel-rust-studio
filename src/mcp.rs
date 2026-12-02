@@ -99,8 +99,10 @@ fn tools() -> Value {
         ),
         tool(
             "studio_diagnose",
-            "Only what's wrong: errors and panics with the source line that raised them, N+1 and slow queries with the line that built them, slow requests, failed outgoing HTTP requests, failed and overdue workflow runs, and failed jobs. Each comes with a hint for fixing it.",
-            json!({}),
+            "Only what's wrong: errors and panics with the source line that raised them, N+1 and slow queries with the line that built them, slow requests, failed outgoing HTTP requests, failed and overdue workflow runs, and failed jobs. Each comes with a hint for fixing it, and says when it was last seen. The problems from before the server last restarted are listed apart, because the code that runs now hasn't shown them. A restart moves a problem there whether or not it was fixed, so send its request again to find out.",
+            json!({
+                "since": { "type": "number", "description": "Only the problems seen at most this many seconds ago. Use it after a change that didn't restart the server." },
+            }),
             &[],
             true,
         ),
@@ -277,9 +279,16 @@ async fn call_tool(store: &StudioStore, name: &str, arguments: &Value) -> Result
             &agent::build_agent_summary(store).await,
             &mount,
         )),
-        "studio_diagnose" => Ok(markdown::render_diagnostics_markdown(
-            &agent::snapshot(store).await.diagnostics,
-        )),
+        "studio_diagnose" => {
+            let within = arguments
+                .get("since")
+                .and_then(Value::as_f64)
+                .and_then(|seconds| Duration::try_from_secs_f64(seconds).ok());
+
+            Ok(markdown::render_diagnostics_markdown(
+                &agent::diagnose(store, within).await,
+            ))
+        }
         "studio_trace" => {
             let trace = match text("id") {
                 Some(id) => store.get_trace(id),

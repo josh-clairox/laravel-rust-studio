@@ -175,7 +175,9 @@ async fn a_failed_run_is_retried_from_the_step_that_failed(app: Application) -> 
         .assert_json_path("status", "critical")
         .assert_json_path("issue_count", 1)
         .assert_json_path("issues.0.category", "workflow_failed")
-        .assert_json_path("issues.0.resource_id", run_id.to_string());
+        .assert_json_path("issues.0.resource_id", run_id.to_string())
+        // It says when the run failed...
+        .assert_json_path_where("issues.0.last_seen_ms", |failed: i64| failed > 0);
 
     cache::forget(GATEWAY_DOWN).await?;
     app.post(format!("/studio/api/workflows/{run_id}/retry"))

@@ -8,4 +8,5 @@ mod agent;
 mod capture;
 mod journal;
 mod queues;
+mod restarts;
 mod workflows;

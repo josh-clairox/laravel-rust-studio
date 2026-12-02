@@ -63,7 +63,7 @@ Run the application and open `/studio`.
   <img src="https://raw.githubusercontent.com/n7olkachev/laravel-rust-studio/main/art/trace-dark.webp" alt="A request's timeline. One of its queries is open, with its SQL, the line that built it, and a note that it ran ten times">
 </picture>
 
-**Problems.** Studio looks through what it captured for errors and panics, N+1 queries, slow queries, slow requests, failed outgoing requests, failed and overdue workflow runs, failed jobs, and queues that are paused or can't be reached. Each problem names the line behind it.
+**Problems.** Studio looks through what it captured for errors and panics, N+1 queries, slow queries, slow requests, failed outgoing requests, failed and overdue workflow runs, failed jobs, and queues that are paused or can't be reached. Each problem names the line behind it and says when it was last seen.
 
 **Workflows.** Durable workflows are new in Laravel for Rust, and the framework ships no interface for them. Studio lists the runs and shows each one's steps with their outputs, tries, and timing, the token a run waits for, and the values it was resumed with. You can resume a waiting run with a value, retry a failed run from the step that failed, and cancel a run.
 
@@ -104,15 +104,15 @@ curl -s "http://localhost:8000/studio/api/agent/diagnose?format=markdown"
 ```markdown
 # Diagnostics — CRITICAL (2 critical, 1 warning)
 
-1. **CRITICAL** [exception] at `src/http/handlers/invoices.rs:44:20`: InvoiceRenderFailed: the invoice PDF couldn't be rendered
+1. **CRITICAL** [exception] at `src/http/handlers/invoices.rs:44:20`: InvoiceRenderFailed: the invoice PDF couldn't be rendered — 12s ago
    Caused by: No such file or directory (os error 2). Raised during GET /invoices/7.
    → Read the code at the location, and what the application did before it failed.
    → GET /studio/api/traces/610a47d9a50c519d07c26aafca42b490
-2. **CRITICAL** [workflow_failed]: Workflow `orders.charge` failed
+2. **CRITICAL** [workflow_failed]: Workflow `orders.charge` failed — 14s ago
    the step `charge card` failed: the payment gateway declined the charge: gateway offline
    → Fix what made the step fail, then retry the run, which continues from that step.
    → GET /studio/api/workflows/01a2339e-0c7e…, then POST /studio/api/workflows/01a2339e-0c7e…/retry
-3. **WARNING** [n_plus_one] at `src/http/handlers/posts.rs:54:22`: N+1 query: the same SELECT ran 10× in one trace (0.6ms)
+3. **WARNING** [n_plus_one] at `src/http/handlers/posts.rs:54:22`: N+1 query: the same SELECT ran 10× in one trace (0.6ms) — 9s ago
    select "users".* from "users" where "users"."id" = ? limit ?
    → Load the rows in one query: eager load the relationship with `.with(...)`, count with `with_count`, or filter with `is_in(...)`.
    → GET /studio/api/traces/85ca778fd678e2cf1d144b948753bb43
@@ -134,6 +134,8 @@ request trace `93e1942137a86aa7202fccffa61fc8b5`, captured by `serve` just now. 
   - +0.8ms SELECT users ×10 (0.5ms in all) `select "users".* from "users" where "users"."id" = $1 limit 1` at `src/http/handlers/posts.rs:54:22` ← N+1
   - +1.0ms SELECT comments ×10 (0.5ms in all) `select count(*) as "aggregate" from "comments" where "comments"."post_id" = $1` at `src/http/handlers/posts.rs:55:78` ← N+1
 ```
+
+Asked again after that, `diagnose` lists the problems from before the restart apart, under `Before the server restarted`, and leaves them out of its status. A change to the code rebuilds and restarts the application, so the code that runs now hasn't shown them, and the report says whether the fix held instead of repeating what was wrong before it. `?since=60` narrows the report to the last minute, for a change that restarts nothing.
 
 When a request sets off work that finishes later, the agent waits for it instead of sleeping. This call answers as soon as a queue worker sends the email:
 

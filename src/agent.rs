@@ -10,7 +10,7 @@ use std::time::Duration;
 use tokio::sync::broadcast::error::RecvError;
 
 use crate::queues;
-use crate::store::{StudioStore, TraceFilter, finalize_diagnostics, now_ms};
+use crate::store::{StudioStore, TraceFilter, now_ms};
 use crate::types::{
     AgentMetrics, AgentSummary, DiagnosticIssue, DiagnosticsReport, QueuesOverviewResponse, StudioEvent, TraceRecord,
     WorkflowsListResponse,
@@ -28,6 +28,20 @@ pub struct Snapshot {
 
 /// Load the workflow runs and the queues, and diagnose them together with the captured telemetry.
 pub async fn snapshot(store: &StudioStore) -> Snapshot {
+    snapshot_since(store, i64::MIN).await
+}
+
+/// The problems alone. With `within`, only those seen that recently, which is how to ask what has
+/// gone wrong since a change that didn't restart the application.
+pub async fn diagnose(store: &StudioStore, within: Option<Duration>) -> DiagnosticsReport {
+    let since_ms = within.map_or(i64::MIN, |within| {
+        now_ms().saturating_sub(i64::try_from(within.as_millis()).unwrap_or(i64::MAX))
+    });
+
+    snapshot_since(store, since_ms).await.diagnostics
+}
+
+async fn snapshot_since(store: &StudioStore, since_ms: i64) -> Snapshot {
     let mount = store.config().mount_path();
     let workflows = workflows::list_workflows(
         store,
@@ -39,26 +53,30 @@ pub async fn snapshot(store: &StudioStore) -> Snapshot {
     .await;
     let queues = queues::queue_overview(store).await;
 
-    let mut issues = store.diagnose_telemetry();
-    issues.extend(workflows::diagnose_workflows(&workflows.runs, &mount));
-    issues.extend(queues::diagnose_queues(&queues, &mount));
-    merge_reported_failures(store, &mut issues);
+    // A problem found in what was captured is as old as the last capture of it, and the code may
+    // have changed since. A failed job, a failed run, and a paused queue stay as they are until
+    // something is done about them...
+    let mut observed = store.diagnose_telemetry_since(since_ms);
+    let mut standing = workflows::diagnose_workflows(&workflows.runs, &mount);
+    standing.extend(queues::diagnose_queues(&queues, &mount));
+    standing.retain(|issue| issue.last_seen_ms.is_none_or(|seen| seen >= since_ms));
+    merge_reported_failures(store, &mut standing, &mut observed);
 
     Snapshot {
         workflows,
         queues,
-        diagnostics: finalize_diagnostics(issues),
+        diagnostics: store.report(observed, standing),
     }
 }
 
 /// A job or a workflow run that fails also reports its error, which would make two issues of one
 /// failure. The job's or the run's issue stays, since it says what to retry, and takes the error's
 /// source line.
-fn merge_reported_failures(store: &StudioStore, issues: &mut Vec<DiagnosticIssue>) {
+fn merge_reported_failures(store: &StudioStore, standing: &mut [DiagnosticIssue], observed: &mut Vec<DiagnosticIssue>) {
     let exceptions = store.list_exceptions(None, 100);
     let mut merged = Vec::new();
 
-    for issue in issues.iter_mut() {
+    for issue in standing.iter_mut() {
         if !matches!(issue.category.as_str(), "job_failed" | "workflow_failed") {
             continue;
         }
@@ -77,7 +95,7 @@ fn merge_reported_failures(store: &StudioStore, issues: &mut Vec<DiagnosticIssue
         }
     }
 
-    issues.retain(|issue| {
+    observed.retain(|issue| {
         issue.category != "exception" || !issue.resource_id.as_ref().is_some_and(|id| merged.contains(id))
     });
 }

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Each problem says when it was last seen. The problems from before the server last restarted are listed apart, as `before_restart`, and no longer count toward the status. A change to the code restarts the application, so a report made after a fix says whether the fix held, where it used to repeat what was wrong before it.
+- `?since=<seconds>` on `GET /studio/api/agent/diagnose`, and `since` on the `studio_diagnose` tool, keep the problems seen that recently, for a change that restarts nothing.
 - `GET /studio/api/agent/wait` answered `500` when its `timeout` or `lookback` was `NaN`, and now takes that as not given.
 
 ## 0.1.0 (2026-12-02)

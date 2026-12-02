@@ -6,7 +6,8 @@ use serde_json::Value;
 
 use crate::store::{StudioStore, counted, now_ms, short_type, truncate};
 use crate::types::{
-    AgentSummary, DiagnosticsReport, ExceptionRecord, MailRecord, TraceRecord, TraceSummary, WorkflowRunDetail,
+    AgentSummary, DiagnosticIssue, DiagnosticsReport, ExceptionRecord, MailRecord, TraceRecord, TraceSummary,
+    WorkflowRunDetail,
 };
 
 /// Text as inline code. MySQL and SQLite quote names with backticks, and a code span that
@@ -102,7 +103,7 @@ pub fn render_summary_markdown(summary: &AgentSummary, mount: &str) -> String {
     );
 
     let _ = writeln!(out, "\n## Problems ({})", summary.diagnostics.issue_count);
-    write_issues(&mut out, &summary.diagnostics);
+    write_issues(&mut out, &summary.diagnostics, "###");
 
     if !summary.latest_requests.is_empty() {
         let _ = writeln!(out, "\n## Latest requests");
@@ -184,33 +185,62 @@ fn mail_line(mail: &MailRecord) -> String {
     line
 }
 
-fn write_issues(out: &mut String, report: &DiagnosticsReport) {
+/// A report's problems as a numbered list. The ones from before the last restart follow under a
+/// heading of their own, whose level `heading` gives, as `##`.
+fn write_issues(out: &mut String, report: &DiagnosticsReport, heading: &str) {
+    let restarted = !report.before_restart.is_empty();
     if report.issues.is_empty() {
-        let _ = writeln!(out, "None found.");
-        return;
+        // How much finding nothing says depends on what has run since the restart...
+        let _ = match (restarted, report.traces_since_start) {
+            (false, _) => writeln!(out, "None found."),
+            (true, 0) => writeln!(out, "No request or job has been captured since the server restarted."),
+            (true, traces) => writeln!(
+                out,
+                "None found in the {} captured since the server restarted.",
+                counted(traces, "request or job", "requests and jobs")
+            ),
+        };
+    }
+    for (number, issue) in report.issues.iter().enumerate() {
+        write_issue(out, number + 1, issue);
     }
 
-    for (number, issue) in report.issues.iter().enumerate() {
-        let location = issue
-            .location
-            .as_deref()
-            .map(|location| format!(" at `{location}`"))
-            .unwrap_or_default();
+    if restarted {
         let _ = writeln!(
             out,
-            "{}. **{}** [{}]{location}: {}",
-            number + 1,
-            issue.severity.to_uppercase(),
-            issue.category,
-            issue.title
+            "\n{heading} Before the server restarted {}, and not seen since",
+            ago(report.started_at_ms)
         );
-        if issue.detail != issue.title && !issue.title.ends_with(&issue.detail) {
-            let _ = writeln!(out, "   {}", truncate(&issue.detail, 400));
+        for (number, issue) in report.before_restart.iter().enumerate() {
+            write_issue(out, report.issues.len() + number + 1, issue);
         }
-        let _ = writeln!(out, "   → {}", issue.hint);
-        if let Some(next) = &issue.next {
-            let _ = writeln!(out, "   → {next}");
-        }
+    }
+}
+
+/// One problem: what it is, where, and when it was last seen, then what to do about it.
+fn write_issue(out: &mut String, number: usize, issue: &DiagnosticIssue) {
+    let location = issue
+        .location
+        .as_deref()
+        .map(|location| format!(" at `{location}`"))
+        .unwrap_or_default();
+    let seen = issue
+        .last_seen_ms
+        .map(|seen| format!(" — {}", ago(seen)))
+        .unwrap_or_default();
+    let _ = writeln!(
+        out,
+        "{number}. **{}** [{}]{location}: {}{seen}",
+        issue.severity.to_uppercase(),
+        issue.category,
+        issue.title
+    );
+    if issue.detail != issue.title && !issue.title.ends_with(&issue.detail) {
+        let _ = writeln!(out, "   {}", truncate(&issue.detail, 400));
+    }
+    let _ = writeln!(out, "   → {}", issue.hint);
+    if let Some(next) = &issue.next {
+        let _ = writeln!(out, "   → {next}");
     }
 }
 
@@ -222,7 +252,7 @@ pub fn render_diagnostics_markdown(report: &DiagnosticsReport) -> String {
         report.critical_count,
         counted(report.warning_count, "warning", "warnings")
     );
-    write_issues(&mut out, report);
+    write_issues(&mut out, report, "##");
 
     out
 }

@@ -685,12 +685,25 @@ pub struct LatencyPoint {
 /// The problems Studio found in what it captured.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DiagnosticsReport {
+    /// `healthy`, `degraded`, or `critical`, as the problems in `issues` make it.
     pub status: String,
     pub generated_at_ms: i64,
     pub issue_count: usize,
     pub critical_count: usize,
     pub warning_count: usize,
     pub issues: Vec<DiagnosticIssue>,
+    /// The problems last seen before the server last started, and not since. A change to the code
+    /// restarts the application, so the code that runs now hasn't shown them, and they count
+    /// toward neither the status nor the totals.
+    #[serde(default)]
+    pub before_restart: Vec<DiagnosticIssue>,
+    /// When the process that made the report started.
+    #[serde(default)]
+    pub started_at_ms: i64,
+    /// How many requests, queued jobs, and workflow advances were captured since then. With none,
+    /// an empty `issues` says nothing yet about the code that runs now.
+    #[serde(default)]
+    pub traces_since_start: usize,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -713,6 +726,11 @@ pub struct DiagnosticIssue {
     /// The API call that shows more, or acts on it, for a coding agent to make.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub next: Option<String>,
+    /// When the problem last showed: its latest error, the latest trace that repeated the query,
+    /// the latest slow run, or when the job or the workflow run failed. `None` for a condition
+    /// that holds now, such as a paused queue.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_seen_ms: Option<i64>,
 }
 
 /// The application's state in one answer, which a coding agent starts from.

@@ -128,6 +128,9 @@ pub struct StudioStore {
 struct Inner {
     config: StudioConfig,
     started_at: Instant,
+    /// When the process started, on the clock its records are stamped by. A record from before
+    /// then is one that an earlier run of the application left in the journal.
+    started_at_ms: i64,
     process: ProcessInfo,
     /// The high bits of this process's record IDs, so IDs from different processes don't collide.
     id_tag: u64,
@@ -192,6 +195,7 @@ impl StudioStore {
             inner: Arc::new(Inner {
                 config,
                 started_at: Instant::now(),
+                started_at_ms: now_ms(),
                 process,
                 id_tag,
                 next_sequence: AtomicU64::new(1),
@@ -1002,32 +1006,85 @@ impl StudioStore {
     /// errors, N+1 queries, slow queries, slow requests, and failed outgoing requests.
     #[must_use]
     pub fn diagnose_telemetry(&self) -> Vec<DiagnosticIssue> {
+        self.diagnose_telemetry_since(i64::MIN)
+    }
+
+    /// The same, looking only at what was captured at `since_ms` or later.
+    ///
+    /// Each problem says when it was last seen. One that this run of the application has shown is
+    /// described by what this run captured, and comes before the ones that only earlier runs left.
+    #[must_use]
+    pub fn diagnose_telemetry_since(&self, since_ms: i64) -> Vec<DiagnosticIssue> {
         let mut issues = Vec::new();
         let mount = self.inner.config.mount_path();
 
-        self.diagnose_exceptions(&mount, &mut issues);
-        self.diagnose_queries(&mount, &mut issues);
-        self.diagnose_requests(&mount, &mut issues);
-        self.diagnose_http_client(&mut issues);
+        self.diagnose_exceptions(&mount, since_ms, &mut issues);
+        self.diagnose_queries(&mount, since_ms, &mut issues);
+        self.diagnose_requests(&mount, since_ms, &mut issues);
+        self.diagnose_http_client(since_ms, &mut issues);
 
         issues
     }
 
-    fn diagnose_exceptions(&self, mount: &str, issues: &mut Vec<DiagnosticIssue>) {
+    /// Count problems into a report. `observed` are the problems found in what was captured, and
+    /// those last seen before this process started are set apart: a change to the code restarts
+    /// the application, so the code that runs now hasn't shown them. `standing` are the problems
+    /// that hold until something is done about them, as a failed job does, whenever they began.
+    #[must_use]
+    pub fn report(&self, observed: Vec<DiagnosticIssue>, standing: Vec<DiagnosticIssue>) -> DiagnosticsReport {
+        let started_at_ms = self.inner.started_at_ms;
+        let (mut before_restart, mut issues): (Vec<_>, Vec<_>) = observed
+            .into_iter()
+            .partition(|issue| issue.last_seen_ms.is_some_and(|seen| seen < started_at_ms));
+        issues.extend(standing);
+        sort_by_severity(&mut before_restart);
+
+        let traces_since_start = self.inner.traces.read().map_or(0, |traces| {
+            traces
+                .iter()
+                .filter(|trace| is_serving(trace.kind) && trace.finished_at_ms >= started_at_ms)
+                .count()
+        });
+
+        DiagnosticsReport {
+            before_restart,
+            started_at_ms,
+            traces_since_start,
+            ..finalize_diagnostics(issues)
+        }
+    }
+
+    /// Whether a record stamped `at_ms` was captured since this process started. What came before,
+    /// an earlier run of the application left, and the code may have changed since.
+    fn is_of_this_run(&self, at_ms: i64) -> bool {
+        at_ms >= self.inner.started_at_ms
+    }
+
+    fn diagnose_exceptions(&self, mount: &str, since_ms: i64, issues: &mut Vec<DiagnosticIssue>) {
         let Ok(exceptions) = self.inner.exceptions.read() else {
             return;
         };
-        let mut counts: HashMap<&str, usize> = HashMap::new();
-        for exception in exceptions.iter().take(100) {
-            *counts.entry(exception.message.as_str()).or_insert(0) += 1;
+        let latest = || {
+            exceptions
+                .iter()
+                .take(100)
+                .filter(|exception| exception.timestamp_ms >= since_ms)
+        };
+        // An error counts the times this run raised it, or the times earlier runs did when this
+        // one hasn't...
+        let mut counts: HashMap<(&str, bool), usize> = HashMap::new();
+        for exception in latest() {
+            let run = self.is_of_this_run(exception.timestamp_ms);
+            *counts.entry((exception.message.as_str(), run)).or_insert(0) += 1;
         }
 
         let mut seen = HashSet::new();
-        for exception in exceptions.iter().take(100) {
+        for exception in latest() {
             if !seen.insert(exception.message.as_str()) {
                 continue;
             }
-            let count = counts[exception.message.as_str()];
+            let run = self.is_of_this_run(exception.timestamp_ms);
+            let count = counts[&(exception.message.as_str(), run)];
             let times = if count > 1 {
                 format!(" ({count}×)")
             } else {
@@ -1063,6 +1120,7 @@ impl StudioStore {
                     .trace_id
                     .as_ref()
                     .map(|trace| format!("GET {mount}/api/traces/{trace}")),
+                last_seen_ms: Some(exception.timestamp_ms),
             });
             if issues.len() >= 8 {
                 break;
@@ -1070,9 +1128,15 @@ impl StudioStore {
         }
     }
 
-    fn diagnose_queries(&self, mount: &str, issues: &mut Vec<DiagnosticIssue>) {
+    fn diagnose_queries(&self, mount: &str, since_ms: i64, issues: &mut Vec<DiagnosticIssue>) {
         let Ok(queries) = self.inner.queries.read() else {
             return;
+        };
+        let latest = || {
+            queries
+                .iter()
+                .take(1000)
+                .filter(|query| query.started_at_ms >= since_ms)
         };
 
         // A command such as `migrate` repeats queries by design, so only the work an application
@@ -1082,7 +1146,7 @@ impl StudioStore {
             |traces| {
                 traces
                     .iter()
-                    .filter(|trace| matches!(trace.kind, TraceKind::Request | TraceKind::Job | TraceKind::Workflow))
+                    .filter(|trace| is_serving(trace.kind))
                     .map(|trace| trace.id.clone())
                     .collect()
             },
@@ -1090,7 +1154,7 @@ impl StudioStore {
 
         // The same read, many times in one trace...
         let mut groups: HashMap<(&str, &str), Vec<&QueryRecord>> = HashMap::new();
-        for query in queries.iter().take(1000) {
+        for query in latest() {
             if let Some(trace) = &query.trace_id
                 && is_repeatable(query)
                 && serving.contains(trace)
@@ -1100,23 +1164,46 @@ impl StudioStore {
         }
         // One issue for each place in the code, however many requests went through it...
         type Place<'a> = (&'a str, Option<&'a str>);
-        let mut worst: HashMap<Place<'_>, (&str, Vec<&QueryRecord>)> = HashMap::new();
+        struct Repeated<'a> {
+            trace: &'a str,
+            queries: Vec<&'a QueryRecord>,
+            last_seen_ms: i64,
+        }
+        let latest_of =
+            |group: &[&QueryRecord]| group.iter().map(|query| query.started_at_ms).max().unwrap_or(i64::MIN);
+        let mut worst: HashMap<Place<'_>, Repeated<'_>> = HashMap::new();
         for ((trace, sql), group) in groups {
             if group.len() < 3 {
                 continue;
             }
             let location = group.iter().find_map(|query| query.location.as_deref());
-            let known = worst.entry((sql, location)).or_insert((trace, Vec::new()));
-            // The trace that repeated it most, and of those, the latest...
-            let rank = |group: &[&QueryRecord]| (group.len(), group.iter().map(|query| query.started_at_ms).max());
-            if rank(&group) > rank(&known.1) {
-                *known = (trace, group);
+            let known = worst.entry((sql, location)).or_insert(Repeated {
+                trace,
+                queries: Vec::new(),
+                last_seen_ms: i64::MIN,
+            });
+            known.last_seen_ms = known.last_seen_ms.max(latest_of(&group));
+            // A trace of this run before one of an earlier run, then the trace that repeated it
+            // most, and of those, the latest...
+            let rank = |group: &[&QueryRecord]| {
+                let latest = latest_of(group);
+                (self.is_of_this_run(latest), group.len(), latest)
+            };
+            if rank(&group) > rank(&known.queries) {
+                known.trace = trace;
+                known.queries = group;
             }
         }
         let mut repeated: Vec<_> = worst.into_iter().collect();
-        repeated.sort_by(|a, b| b.1.1.len().cmp(&a.1.1.len()).then(a.0.cmp(&b.0)));
+        repeated.sort_by(|a, b| {
+            self.is_of_this_run(b.1.last_seen_ms)
+                .cmp(&self.is_of_this_run(a.1.last_seen_ms))
+                .then(b.1.queries.len().cmp(&a.1.queries.len()))
+                .then(a.0.cmp(&b.0))
+        });
 
-        for ((sql, location), (trace, group)) in repeated.into_iter().take(5) {
+        for ((sql, location), repeated) in repeated.into_iter().take(5) {
+            let (trace, group) = (repeated.trace, repeated.queries);
             let total_ms: f64 = group.iter().map(|query| query.duration_ms).sum();
             issues.push(DiagnosticIssue {
                 severity: "warning".to_owned(),
@@ -1128,12 +1215,24 @@ impl StudioStore {
                 resource_id: None,
                 hint: "Load the rows in one query: eager load the relationship with `.with(...)`, count with `with_count`, or filter with `is_in(...)`.".to_owned(),
                 next: Some(format!("GET {mount}/api/traces/{trace}")),
+                last_seen_ms: Some(repeated.last_seen_ms),
             });
         }
 
-        // The slowest queries, one for each statement...
-        let mut slow: Vec<&QueryRecord> = queries.iter().take(1000).filter(|query| query.is_slow).collect();
-        slow.sort_by(|a, b| b.duration_ms.total_cmp(&a.duration_ms));
+        // The slowest queries, one for each statement, and this run's before an earlier run's...
+        let mut slow: Vec<&QueryRecord> = latest().filter(|query| query.is_slow).collect();
+        let mut last_seen: HashMap<&str, i64> = HashMap::new();
+        for query in &slow {
+            let seen = last_seen
+                .entry(query.normalized_sql.as_str())
+                .or_insert(query.started_at_ms);
+            *seen = (*seen).max(query.started_at_ms);
+        }
+        slow.sort_by(|a, b| {
+            self.is_of_this_run(b.started_at_ms)
+                .cmp(&self.is_of_this_run(a.started_at_ms))
+                .then(b.duration_ms.total_cmp(&a.duration_ms))
+        });
         let mut seen = HashSet::new();
         for query in slow {
             if !seen.insert(query.normalized_sql.as_str()) {
@@ -1156,6 +1255,7 @@ impl StudioStore {
                     .trace_id
                     .as_ref()
                     .map(|trace| format!("GET {mount}/api/traces/{trace}")),
+                last_seen_ms: last_seen.get(query.normalized_sql.as_str()).copied(),
             });
             if seen.len() >= 4 {
                 break;
@@ -1163,17 +1263,19 @@ impl StudioStore {
         }
     }
 
-    fn diagnose_requests(&self, mount: &str, issues: &mut Vec<DiagnosticIssue>) {
+    fn diagnose_requests(&self, mount: &str, since_ms: i64, issues: &mut Vec<DiagnosticIssue>) {
         let Ok(traces) = self.inner.traces.read() else {
             return;
         };
         let slow_ms = self.inner.config.slow_request_ms as f64;
         let mut seen = HashSet::new();
 
-        for trace in traces
-            .iter()
-            .filter(|trace| trace.kind == TraceKind::Request && trace.response_ms() >= slow_ms && !trace.is_error)
-        {
+        for trace in traces.iter().filter(|trace| {
+            trace.kind == TraceKind::Request
+                && trace.response_ms() >= slow_ms
+                && !trace.is_error
+                && trace.started_at_ms >= since_ms
+        }) {
             if !seen.insert(trace.name.as_str()) {
                 continue;
             }
@@ -1199,6 +1301,7 @@ impl StudioStore {
                 resource_id: Some(trace.id.clone()),
                 hint: "See which of its spans took the time.".to_owned(),
                 next: Some(format!("GET {mount}/api/traces/{}", trace.id)),
+                last_seen_ms: Some(trace.started_at_ms),
             });
             if seen.len() >= 3 {
                 break;
@@ -1206,13 +1309,16 @@ impl StudioStore {
         }
     }
 
-    fn diagnose_http_client(&self, issues: &mut Vec<DiagnosticIssue>) {
+    fn diagnose_http_client(&self, since_ms: i64, issues: &mut Vec<DiagnosticIssue>) {
         let Ok(requests) = self.inner.http_client.read() else {
             return;
         };
         let mut seen = HashSet::new();
 
-        for request in requests.iter().filter(|request| request.is_error) {
+        for request in requests
+            .iter()
+            .filter(|request| request.is_error && request.timestamp_ms >= since_ms)
+        {
             if !seen.insert((request.method.as_str(), request.url.as_str())) {
                 continue;
             }
@@ -1233,6 +1339,7 @@ impl StudioStore {
                 resource_id: Some(request.id.to_string()),
                 hint: "Check the URL, the credentials, and whether the other service is up.".to_owned(),
                 next: None,
+                last_seen_ms: Some(request.timestamp_ms),
             });
             if seen.len() >= 3 {
                 break;
@@ -1256,14 +1363,11 @@ pub struct StoreMetrics {
     pub latency_series: Vec<LatencyPoint>,
 }
 
-/// Order issues by severity and count them into a report.
+/// Order issues by severity and count them into a report, with none of them set apart as from
+/// before a restart. [`StudioStore::report`] makes the report of a running application.
 #[must_use]
 pub fn finalize_diagnostics(mut issues: Vec<DiagnosticIssue>) -> DiagnosticsReport {
-    issues.sort_by_key(|issue| match issue.severity.as_str() {
-        "critical" => 0,
-        "warning" => 1,
-        _ => 2,
-    });
+    sort_by_severity(&mut issues);
     let critical_count = issues.iter().filter(|issue| issue.severity == "critical").count();
     let warning_count = issues.iter().filter(|issue| issue.severity == "warning").count();
     let status = match (critical_count, warning_count) {
@@ -1279,7 +1383,24 @@ pub fn finalize_diagnostics(mut issues: Vec<DiagnosticIssue>) -> DiagnosticsRepo
         critical_count,
         warning_count,
         issues,
+        before_restart: Vec::new(),
+        started_at_ms: 0,
+        traces_since_start: 0,
     }
+}
+
+fn sort_by_severity(issues: &mut [DiagnosticIssue]) {
+    issues.sort_by_key(|issue| match issue.severity.as_str() {
+        "critical" => 0,
+        "warning" => 1,
+        _ => 2,
+    });
+}
+
+/// Whether a trace of this kind is work the application does for its users: a request, a queued
+/// job, or a workflow advance. A console command or a tick isn't.
+const fn is_serving(kind: TraceKind) -> bool {
+    matches!(kind, TraceKind::Request | TraceKind::Job | TraceKind::Workflow)
 }
 
 fn push<T>(buffer: &RwLock<VecDeque<T>>, item: T, max: usize) {
@@ -1330,6 +1451,14 @@ pub fn now_ms() -> i64 {
         .duration_since(UNIX_EPOCH)
         .map(|elapsed| elapsed.as_millis() as i64)
         .unwrap_or(0)
+}
+
+/// A time as the application's tables hold it, such as `2026-12-02T10:00:00Z`, in milliseconds
+/// since the Unix epoch.
+pub(crate) fn timestamp_ms(time: &str) -> Option<i64> {
+    time.parse::<jiff::Timestamp>()
+        .ok()
+        .map(jiff::Timestamp::as_millisecond)
 }
 
 /// Round milliseconds to two decimal places.
