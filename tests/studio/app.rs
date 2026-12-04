@@ -33,6 +33,8 @@ fn database() -> (String, String) {
     (connection.to_owned(), url)
 }
 
+laravel::db::migrations!(fn fixture_migrations = "tests/fixtures/migrations");
+
 pub fn configure() -> ApplicationBuilder {
     let (connection, url) = database();
 
@@ -45,7 +47,7 @@ pub fn configure() -> ApplicationBuilder {
             ("DATABASE_URL", url),
             ("WORKFLOW_STORE", "database".to_owned()),
         ])
-        .with_migrations(laravel::db::migrations!("tests/fixtures/migrations"))
+        .with_migrations(fixture_migrations())
         .with_providers(|providers| {
             providers.add(StudioServiceProvider::new());
         })

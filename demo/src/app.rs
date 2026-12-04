@@ -4,9 +4,11 @@ use laravel_rust_studio::StudioServiceProvider;
 
 use crate::routes;
 
+laravel::db::migrations!(fn migrations = "database/migrations");
+
 pub fn configure() -> ApplicationBuilder {
     Application::configure()
-        .with_migrations(laravel::db::migrations!("database/migrations"))
+        .with_migrations(migrations())
         .with_providers(|providers| {
             providers.add(StudioServiceProvider::new());
         })

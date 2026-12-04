@@ -173,7 +173,7 @@ Workflow runs, queued jobs, failed jobs, and batches are read from their tables,
 
 ## Requirements
 
-- `laravel-rust` 0.1.3 or later.
+- `laravel-rust` 0.2.
 - A database driver feature on `laravel-rust`, which nearly every application has.
 - The Workflows page lists runs from the `database` workflow store, which is the default. With another store, it shows the runs Studio saw advance.
 - The Queues page shows the depth of each queue in use, whatever its driver, and the failed jobs. It lists the waiting jobs of database queues, and it retries failed jobs onto database queues.
